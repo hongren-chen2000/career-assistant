@@ -7,7 +7,7 @@
 - `GET /api/documents/{id}`：按 ID 读取候选人文档；不存在时返回 `404`。
 - `POST /api/jobs`：创建岗位描述。
 - `POST /api/analyses`：发起岗位匹配分析。
-- `PATCH /api/facts/{id}/review`：确认、修改或拒绝事实。
+- `PATCH /api/facts/{id}/review`：确认、修改或拒绝事实。(已实现)
 - `GET /api/analyses/{id}`：读取分析结果。
 - `POST /api/job-comparisons`：比较同一公司的多个岗位，并按投递上限返回排序结果。
 - `GET /api/job-comparisons/{id}`：读取资格判断、匹配证据、差距和推荐等级。
@@ -51,8 +51,9 @@
 - AI 调用失败或证据无效：502，返回安全的 ProblemDetail。
 - 新事实的审核状态由 Core API 初始化为 PENDING_REVIEW。
 - 整批校验成功后才更新存储；失败时保留原有事实。
-- 当前再次成功提取会替换该文档原有的候选事实列表。
-  加入人工审核功能前，需要完善重复提取规则。
+- 文档中的事实均处于 PENDING_REVIEW 时，可以重新提取并替换候选事实。
+- 文档存在已确认或已拒绝的事实时，再次提取返回 409，并保留已有事实。
+- 提取结果写回存储前再次检查审核状态，避免覆盖提取期间产生的审核结果。
 
 ### GET /api/documents/{id}/facts
 
@@ -85,4 +86,37 @@ Java 校验时转换为 UTF-16 索引，保存时仍保留码点索引。
 - 文档和候选事实使用内存存储，服务重启后数据清空。
 - FastAPI 使用确定性 mock 提取，尚未接入真实 LLM。
 - 已完成真实 HTTP 联调。
-- 人工确认、修改和拒绝接口尚未实现。
+- 人工确认、修改和拒绝接口已实现。
+
+## 人工审核（已实现）
+
+### PATCH /api/facts/{id}/review
+
+路径参数 id 为候选事实 UUID。
+
+请求示例：
+
+```json
+{"action": "CONFIRM"}
+```
+
+支持的审核动作：
+
+| action | correctedValue | 最终状态 |
+|---|---|---|
+| CONFIRM | 可省略 | CONFIRMED |
+| REJECT | 可省略 | REJECTED |
+| CORRECT | 必填且非空白 | CONFIRMED |
+
+修正操作更新事实内容，保留事实 ID、原文证据、
+创建时间和原始 AI 置信度。
+
+响应状态：
+
+- 200：审核成功，返回更新后的 FactResponse。
+- 400：请求参数不合法。
+- 404：候选事实不存在。
+- 409：审核状态或内容发生冲突。
+
+相同状态和内容的重复审核具有幂等性。
+当前审核结果保存在内存中，服务重启后清空。
