@@ -5,7 +5,8 @@
 - `GET /api/health`：健康检查。
 - `POST /api/documents`：创建候选人文档。
 - `GET /api/documents/{id}`：按 ID 读取候选人文档；不存在时返回 `404`。
-- `POST /api/jobs`：创建岗位描述。
+- `POST /api/jobs`：创建岗位描述；已实现。
+- `GET /api/jobs/{id}`：按 ID 读取岗位描述；已实现。
 - `POST /api/analyses`：发起岗位匹配分析。
 - `PATCH /api/facts/{id}/review`：确认、修改或拒绝事实。(已实现)
 - `GET /api/analyses/{id}`：读取分析结果。
@@ -120,3 +121,52 @@ Java 校验时转换为 UTF-16 索引，保存时仍保留码点索引。
 
 相同状态和内容的重复审核具有幂等性。
 当前审核结果保存在内存中，服务重启后清空。
+
+## 岗位描述录入与查询（已实现）
+
+### POST /api/jobs
+
+录入公司、岗位名称和岗位描述原文，可同时保存岗位来源链接。
+
+请求示例：
+
+```json
+{
+  "company": "Example Company",
+  "title": "Backend Developer",
+  "description": "Required: Java and Spring Boot\nPreferred: SQL",
+  "sourceUrl": "https://example.com/jobs/backend-123"
+}
+```
+
+| 字段 | 类型 | 含义 |
+|---|---|---|
+| company | string | 必填，非空白的公司名称 |
+| title | string | 必填，非空白的岗位名称 |
+| description | string | 必填，非空白的岗位描述原文 |
+| sourceUrl | string 或 null | 可选的绝对 HTTP/HTTPS 来源链接，须包含有效主机名 |
+
+- 成功：201，返回 JobResponse，包含服务端生成的 UUID 和创建时间。
+- 必填字段缺失、空白或来源链接无效：400。
+- 岗位描述原文保持不变，包括换行和首尾空白，以便后续定位岗位要求的来源。
+- 每次成功创建都会生成独立的岗位 ID，即使公司和岗位名称相同。
+- 来源链接仅作为元数据保存，不会发起网络请求。
+
+### GET /api/jobs/{id}
+
+- 岗位存在：200，返回已保存的 JobResponse。
+- 合法 UUID 对应的岗位不存在：404。
+- 路径参数不是合法 UUID：400。
+
+### JobResponse 字段
+
+| 字段 | 类型 | 含义 |
+|---|---|---|
+| id | UUID | 岗位 ID |
+| company | string | 公司名称 |
+| title | string | 岗位名称 |
+| description | string | 岗位描述原文 |
+| sourceUrl | string 或 null | 岗位来源链接，未提供时为 null |
+| createdAt | string | ISO-8601 创建时间 |
+
+当前岗位数据使用内存存储，服务重启后清空。
