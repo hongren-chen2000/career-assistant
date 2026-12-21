@@ -12,6 +12,8 @@ import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.verifyNoInteractions;
 import static org.mockito.Mockito.when;
+import org.springframework.http.HttpStatus;
+import org.springframework.web.server.ResponseStatusException;
 
 import com.hongren.careerassistant.ai.AiServiceClient;
 import com.hongren.careerassistant.ai.AiServiceClientException;
@@ -378,5 +380,62 @@ class CandidateFactServiceTest {
 
         assertThat(factService.getFactsByDocumentId(document.id()))
                 .containsExactlyElementsOf(facts);
+    }
+
+    @Test
+    void preservesFactReviewedDuringExtraction() {
+        DocumentService documentService = new DocumentService();
+        AiServiceClient aiServiceClient = mock(AiServiceClient.class);
+
+        CandidateFactService factService
+                = new CandidateFactService(documentService, aiServiceClient);
+
+        String text = "Java backend experience";
+
+        CandidateDocument document = documentService.createDocument(
+                new CreateDocumentRequest(
+                        "My Resume",
+                        DocumentType.RESUME,
+                        text));
+
+        var aiFact = new CandidateFactResponse(
+                "experience",
+                text,
+                new EvidenceSpanResponse(text, 0, text.length()),
+                0.5,
+                "pending_review");
+
+        var aiResponse = new ExtractFactsResponse(
+                "mock", List.of(aiFact));
+
+        when(aiServiceClient.extractFacts(text))
+                .thenReturn(aiResponse)
+                .thenAnswer(invocation -> {
+
+                    // 模拟第二次提取过程中，已有事实被用户确认。
+                    CandidateFact existing
+                            = factService.getFactsByDocumentId(document.id())
+                                    .getFirst();
+
+                    factService.confirmFact(existing.id());
+
+                    return aiResponse;
+                });
+
+        CandidateFact original
+                = factService.extractFacts(document.id()).getFirst();
+
+        assertThatThrownBy(() -> factService.extractFacts(document.id()))
+                .isInstanceOfSatisfying(
+                        ResponseStatusException.class,
+                        exception -> assertThat(exception.getStatusCode())
+                                .isEqualTo(HttpStatus.CONFLICT));
+
+        CandidateFact saved
+                = factService.getFactsByDocumentId(document.id()).getFirst();
+
+        assertThat(saved.id()).isEqualTo(original.id());
+        assertThat(saved.status()).isEqualTo(ReviewStatus.CONFIRMED);
+        assertThat(saved.evidence()).isEqualTo(original.evidence());
     }
 }
