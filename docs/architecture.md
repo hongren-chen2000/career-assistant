@@ -11,7 +11,8 @@ Spring Boot Core API ---- PostgreSQL (Documents / Facts / Jobs / Analysis versio
     v
 FastAPI AI Service ---- Configurable LLM Provider (Mock / Real model)
     |              ---- Job source adapters (Local catalog / Available recruitment sources)
-    |              ---- Evaluation / RAG (later)
+    |              ---- Interview RAG (Confirmed facts / Job knowledge)
+    |              ---- Evaluation
     v
 Agent workflow: Evidence extraction -> Profile / Career recommendation
                 -> Job discovery / Requirement extraction -> Matching
@@ -20,7 +21,7 @@ Agent workflow: Evidence extraction -> Profile / Career recommendation
 Spring Boot Actuator/Micrometer ---> Prometheus ---> Grafana
 ```
 
-当前已实现 Spring Boot、FastAPI、Java→Python HTTP 调用、内存存储及候选事实审核。LLM、Agent、岗位检索、版本持久化、前端和监控是目标架构的一部分，将分阶段实现。
+当前已实现 Spring Boot、FastAPI、Java→Python HTTP 调用、内存存储及候选事实审核。LLM、Agent、岗位检索、版本持久化、面试知识库与 RAG、前端和监控是目标架构的一部分，将分阶段实现。
 
 ## 设计原则
 
@@ -42,6 +43,7 @@ sequenceDiagram
     participant Core as Spring Boot Core API
     participant AI as FastAPI AI Service
     participant Sources as 岗位库或招聘数据源
+    participant Knowledge as 面试知识库
     User->>Core: 提交简历文本和可选求职偏好
     Core->>AI: 请求事实提取
     AI-->>Core: 候选事实和原文证据
@@ -74,9 +76,13 @@ sequenceDiagram
         Core-->>User: 展示更新后的分析结果
     end
     User->>Core: 确认目标岗位与相关分析
-    Core->>AI: 请求简历优化和面试准备
-    AI-->>Core: 带依据的建议
-    Core-->>User: 返回准备清单
+    User->>Core: 请求面试准备清单或提交面试问题
+    Core->>AI: 提交目标岗位、有效分析版本、可用事实范围和可选问题
+    AI->>Knowledge: 按岗位和面试问题检索相关经历及资料
+    Knowledge-->>AI: 返回带来源和版本的片段
+    AI-->>Core: 返回简历优化和带引用的面试准备建议
+    Core->>Core: 核验事实状态、版本和引用
+    Core-->>User: 返回准备清单或回答建议及出处
 ```
 
 职业方向推荐可独立完成。岗位数据源不可用时，系统保留已经完成的职业分析，显示数据来源不足，并允许重试或手动提供岗位。初期用同步调用和预置岗位样例跑通业务，后续再接入异步任务、LangGraph 工作流及中断恢复，避免一次引入过多依赖。
@@ -99,13 +105,21 @@ sequenceDiagram
 
 当前事实审核完成后重新提取会返回 `409`，已审核事实的冲突操作也会被拒绝。这些现有约束在引入事实修订记录前继续有效。重新分析基于保存的当前有效事实，可以独立于重新提取执行。在支持二次事实修订或重新提取时，增加事实版本与人工修改记录，保留来源及既有审核历史。
 
+## 面试准备 RAG（计划中）
+
+职业方向推荐直接分析整份简历。面试准备时，用户已选定目标岗位，系统可以围绕具体问题从多份材料中查找相关内容。岗位库用于查找招聘职位，面试知识库用于查找回答问题所需的经历和参考资料。
+
+1. **建立索引**。Core API 提供已确认事实及其版本，FastAPI 将个人经历和岗位资料分别整理为可检索片段。每个片段保留来源、版本及所属用户或岗位。初版计划为片段生成向量（embedding），用 PostgreSQL 的 pgvector 扩展存储和检索向量。
+2. **检索材料**。Core API 根据当前用户和有效分析版本确定可用事实范围。FastAPI 根据目标岗位要求和面试问题检索相关片段，个人经历限定在当前用户的有效 `CONFIRMED` 事实内。事实修订或拒绝后，旧版本立即失去检索资格，即使索引仍在更新。
+3. **生成与核验**。FastAPI 用检索结果生成面试问题、回答建议和复习清单。个人经历引用 `factId` 及对应的 `EvidenceSpan` 或人工来源，岗位资料引用 `RetrievedSource`。Core API 校验引用归属、审核状态及版本。缺少有效经历时，提示用户补充信息，仍可根据岗位要求给出复习建议。
+
 ## 后续实施顺序
 
 1. 封装真实 LLM Provider，实现整份简历事实提取，保留 mock 模式和现有 HTTP 契约，增强模型结构化输出及证据验证。
 2. 新增综合分析、职业方向推荐及版本草稿。扩展 `AiServiceClient`，让推荐可引用已保存事实的 ID 及审核状态。
 3. 建立可检索的岗位库和岗位来源适配器，扩展现有 `JobDescription`，实现 JD 要求提取、硬性条件检查及 Top-N 排序。
 4. 实现分析结论审核、证据反馈、重新分析与事实修订，补充分析版本和持久化能力。
-5. 使用 LangGraph 编排已稳定的服务调用与人工审核流程，按需要增加任务状态存储、恢复机制和 RAG 面试准备能力。
+5. 使用 LangGraph 编排服务调用与人工审核流程，按需要增加任务状态存储和恢复机制。建立个人经历库和岗位知识库，实现面试准备 RAG 与引用校验。
 6. 持续完善评测、安全控制、可观测性、前端和部署。
 
 ## 可观测性最小闭环

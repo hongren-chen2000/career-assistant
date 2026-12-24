@@ -25,7 +25,7 @@
 | `POST /api/analysis-versions/{id}/feedback` | 保存针对分析结论或证据引用的人工反馈 | 计划中 |
 | `POST /api/analysis-versions/{id}/reanalyse` | 根据当前有效事实及反馈生成新版本 | 计划中 |
 | `GET /api/analysis-versions/{id}` | 查询特定分析版本及其审核、反馈和来源 | 计划中 |
-| `POST /api/preparations` | 基于已确认的目标岗位和分析生成简历优化及面试准备建议 | 计划中 |
+| `POST /api/preparations` | 为已确认的目标岗位生成简历优化及带引用的面试准备建议 | 计划中 |
 | `GET /actuator/health` | Spring Boot Actuator 健康状态 | 计划中 |
 | `GET /actuator/prometheus` | Prometheus 指标端点 | 计划中 |
 
@@ -39,7 +39,7 @@
 | `POST /v1/jobs/discover` | 通过岗位库或招聘信息源检索候选岗位及来源 | 计划中 |
 | `POST /v1/jobs/requirements/extract` | 将岗位文本解析为硬性要求、核心要求和优先条件 | 计划中 |
 | `POST /v1/matches/analyse` | 结合有效事实、岗位要求及反馈形成匹配分析或重新分析草稿 | 计划中 |
-| `POST /v1/preparations/generate` | 根据用户确认的目标岗位、分析与事实生成准备建议 | 计划中 |
+| `POST /v1/preparations/generate` | 根据已确认事实和岗位要求检索相关资料，生成准备建议 | 计划中 |
 | `POST /v1/evaluations/run` | 运行离线评测 | 计划中 |
 
 ## 职业方向推荐（计划中）
@@ -121,9 +121,22 @@ Core API 向 AI Service 提供原始文档内容、适用的有效事实快照�
 
 - `POST /api/analysis-versions/{id}/reanalyse` 使用当前有效事实及已保存反馈创建新的分析版本，返回新版本 ID 及待审核结果。生成失败保留已有版本及反馈，支持重试。
 - `GET /api/analysis-versions/{id}` 返回对应版本的输入事实快照、输出、审核和反馈信息。事实修订或拒绝后，受影响的旧分析应标记为待重新核验，不得直接作为新正式结果使用。
-- `POST /api/preparations` 使用用户确认的目标岗位及有效分析版本生成简历和面试准备建议。用户对推荐的确认不构成对任意新经历的事实确认。
 
 计划中的生成、审核与反馈接口应区分参数无效（`400`）、对象不存在（`404`）、状态或版本冲突（`409`）和 AI 服务调用或输出校验失败（`502`）。先使用同步调用实现基础闭环，正式引入版本化和异步任务时再补充更细的数据契约。
+
+## 面试准备与知识库检索（计划中）
+
+`POST /api/preparations` 接收已确认的目标岗位 ID（`jobId`）、有效分析版本 ID（`analysisVersionId`）及可选面试问题（`question`）。未提供问题时，系统根据岗位要求生成面试准备清单。用户对推荐的确认不构成对新经历的事实确认。
+
+Core API 核验岗位与分析版本的关联，确定当前用户可用的已确认事实及其版本，再调用 `POST /v1/preparations/generate`。FastAPI 根据岗位要求和问题检索相关经历与岗位资料，返回简历优化建议、面试问题、回答建议和复习清单。
+
+| 输出字段 | 含义 |
+|---|---|
+| `factReferences` | 个人经历引用，包含 `factId`、事实版本和原文证据或人工来源 |
+| `knowledgeReferences` | 参考资料引用，包含片段 ID、来源文档、版本和可定位的出处 |
+| `missingEvidence` | 缺少有效依据的经历或知识点，以及需要用户补充的信息 |
+
+每条回答建议标明所引用的事实和资料。缺少可用经历时，返回具体缺口及基于岗位要求的复习建议。Core API 在返回前校验引用，若分析依据已变更则返回 `409`，若 AI 返回无法验证的引用则返回 `502`。
 
 ## 文档事实提取与查询（已实现）
 
